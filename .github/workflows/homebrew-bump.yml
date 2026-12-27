@@ -37,11 +37,6 @@ on:
         description: "Release tag already on PyPI, e.g. v0.2.3"
         required: true
 
-# One bump at a time: two overlapping runs would push over each other.
-concurrency:
-  group: homebrew-bump
-  cancel-in-progress: false
-
 jobs:
   bump-formula:
     # Only this repo's own tag push counts: workflow_run matches by workflow NAME, so a
@@ -53,6 +48,12 @@ jobs:
        github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     environment: homebrew-tap
+    # Runs for the same release take turns, since they push the same branch. Grouped per
+    # release because GitHub keeps only one waiting run per group and cancels the rest:
+    # with one shared group, a manual retry could drop a newer release's bump.
+    concurrency:
+      group: homebrew-bump-${{ github.event_name == 'workflow_dispatch' && inputs.version || github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
     permissions:
       contents: read
 
@@ -190,8 +191,8 @@ jobs:
           git checkout -b "$BRANCH"
           git add Formula/hermia.rb
           git commit -m "hermia ${VERSION}"
-          # Never forced: if the branch is already there with no open PR, this fails. Look at
-          # what is on it, delete it, and run the job again.
+          # Never forced: if the branch is already there with commits main lacks and no open
+          # PR, this fails. Look at what is on it, delete it, and run the job again.
           git push origin "$BRANCH"
           gh pr create -R scottblydotcom/homebrew-tap \
             --title "hermia ${VERSION}" \
