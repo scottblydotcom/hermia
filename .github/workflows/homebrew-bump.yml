@@ -39,8 +39,9 @@ on:
 
 jobs:
   bump-formula:
-    # Only this repo's own tag push counts: workflow_run matches by workflow NAME, so a
-    # fork's pull request could otherwise start this job with a workflow of that name.
+    # Only a push in this repo counts: workflow_run matches by workflow NAME, so a fork's
+    # pull request could otherwise start this job with a workflow of that name. Someone who
+    # can push here still could, with a branch named like a tag; that only opens a tap PR.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
