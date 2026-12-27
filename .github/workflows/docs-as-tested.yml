@@ -95,7 +95,17 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install pipx
-          python -m pipx ensurepath
+
+      # The Linux runners preset PIPX_HOME to /opt/pipx, which other accounts can write to.
+      # Newer pipx (seen with 1.22.0) refuses to install there, so give the job its own folders.
+      - name: Give pipx private folders
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d "$RUNNER_TEMP/pipx-job.XXXXXX")"
+          mkdir -m 700 "$root/home" "$root/bin"
+          echo "PIPX_HOME=$root/home" >> "$GITHUB_ENV"
+          echo "PIPX_BIN_DIR=$root/bin" >> "$GITHUB_ENV"
+          echo "$root/bin" >> "$GITHUB_PATH"
 
       - name: Extract install commands
         id: extract
@@ -117,9 +127,6 @@ jobs:
                 echo "+ $cmd"
                 eval "$cmd"
               done
-
-      - name: Ensure pipx shim on PATH for this shell
-        run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Assert hermia --version succeeds
         run: hermia --version
