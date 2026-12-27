@@ -44,7 +44,13 @@ concurrency:
 
 jobs:
   bump-formula:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # Only this repo's own tag push counts: workflow_run matches by workflow NAME, so a
+    # fork's pull request could otherwise start this job with a workflow of that name.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     environment: homebrew-tap
     permissions:
@@ -136,8 +142,8 @@ jobs:
           # "already at this release" and go green with Homebrew stuck (hermia-3joa).
           # Every match is counted, so a second url or sha256 line fails too.
           head, sep, rest = text.partition("\n  resource ")
-          head, n_url = re.subn(r'(?m)^  url ".*"$', lambda _: f'  url "{url}"', head)
-          head, n_sha = re.subn(r'(?m)^  sha256 ".*"$', lambda _: f'  sha256 "{sha256}"', head)
+          head, n_url = re.subn(r'(?m)^  url "[^"]*"$', lambda _: f'  url "{url}"', head)
+          head, n_sha = re.subn(r'(?m)^  sha256 "[0-9a-f]{64}"$', lambda _: f'  sha256 "{sha256}"', head)
           if not sep or n_url != 1 or n_sha != 1:
               sys.exit(f"{path}: expected one url and one sha256 line before the first "
                        f"resource; matched url={n_url} sha256={n_sha} resource={bool(sep)}")
@@ -174,8 +180,9 @@ jobs:
           git config user.email "${BOT_ID}+${BOT}@users.noreply.github.com"
           BRANCH="bump-hermia-${VERSION}"
           # An open PR may carry hand edits (dependency pins are updated by hand): leave it.
-          OPEN="$(gh pr list -R scottblydotcom/homebrew-tap --head "$BRANCH" --state open \
-            --json number --jq length)"
+          # Only the tap's own branch counts, not a fork's PR from a branch of the same name.
+          OPEN="$(gh api "/repos/scottblydotcom/homebrew-tap/pulls?state=open&head=scottblydotcom:${BRANCH}" \
+            --jq length)"
           if [[ "$OPEN" != 0 ]]; then
             echo "A PR for ${BRANCH} is already open; leaving it as it is."
             exit 0
@@ -183,9 +190,9 @@ jobs:
           git checkout -b "$BRANCH"
           git add Formula/hermia.rb
           git commit -m "hermia ${VERSION}"
-          # No open PR, so a branch already there is left over from a run whose PR step
-          # failed: overwrite it rather than fail on a non-fast-forward.
-          git push --force origin "$BRANCH"
+          # Never forced: if the branch is already there with no open PR, this fails. Look at
+          # what is on it, delete it, and run the job again.
+          git push origin "$BRANCH"
           gh pr create -R scottblydotcom/homebrew-tap \
             --title "hermia ${VERSION}" \
             --body "Automated bump to hermia ${VERSION}, triggered by scottblydotcom/hermia's release workflow." \
