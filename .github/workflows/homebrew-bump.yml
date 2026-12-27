@@ -10,9 +10,12 @@ name: Bump Homebrew Formula
 # long-lived token to expire (the PAT this replaced lapsed and failed the v0.2.3 bump).
 # The default GITHUB_TOKEN cannot push to a different repository.
 #
-# Requires, in this repo's Settings -> Secrets and variables -> Actions:
-#   variable HOMEBREW_APP_CLIENT_ID    the App's Client ID
-#   secret   HOMEBREW_APP_PRIVATE_KEY  a private key generated for the App (.pem contents)
+# Requires:
+#   repo variable HOMEBREW_APP_CLIENT_ID       the App's Client ID
+#   environment   homebrew-tap                 deployment branches limited to main
+#   its secret    HOMEBREW_APP_PRIVATE_KEY     a private key for the App (.pem contents)
+# The key is an environment secret, not a repo secret, so that a manual run started
+# from another branch, with its own edited copy of this file, cannot read it.
 #
 # Commits, the push and the PR are all made as the App's bot user, so the three
 # identities agree.
@@ -34,10 +37,16 @@ on:
         description: "Release tag already on PyPI, e.g. v0.2.3"
         required: true
 
+# One bump at a time: two overlapping runs would push over each other.
+concurrency:
+  group: homebrew-bump
+  cancel-in-progress: false
+
 jobs:
   bump-formula:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    environment: homebrew-tap
     permissions:
       contents: read
 
@@ -106,28 +115,32 @@ jobs:
 
       - name: Update formula
         env:
-          VERSION: ${{ steps.version.outputs.version }}
           SDIST_URL: ${{ steps.pypi.outputs.url }}
           SDIST_SHA256: ${{ steps.pypi.outputs.sha256 }}
         run: |
           set -euo pipefail
-          python3 - "$VERSION" "$SDIST_URL" "$SDIST_SHA256" <<'EOF'
+          python3 - "$SDIST_URL" "$SDIST_SHA256" <<'EOF'
           import re
           import sys
 
-          version, url, sha256 = sys.argv[1:4]
+          url, sha256 = sys.argv[1:3]
           path = "Formula/hermia.rb"
+          if not re.fullmatch(r"https://files\.pythonhosted\.org/[\w./-]+\.tar\.gz", url):
+              sys.exit(f"unexpected sdist url from PyPI: {url!r}")
+          if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+              sys.exit(f"unexpected sdist sha256 from PyPI: {sha256!r}")
           text = open(path).read()
 
-          head, sep, rest = text.partition("\n  resource ")
           # Fail loudly if the formula's shape changed: a pattern that matches nothing
           # would otherwise leave the file untouched, and the next step would report
           # "already at this release" and go green with Homebrew stuck (hermia-3joa).
-          head, n_url = re.subn(r'url ".*"\n', f'url "{url}"\n', head, count=1)
-          head, n_sha = re.subn(r'sha256 ".*"\n', f'sha256 "{sha256}"\n', head, count=1)
-          if n_url != 1 or n_sha != 1:
+          # Every match is counted, so a second url or sha256 line fails too.
+          head, sep, rest = text.partition("\n  resource ")
+          head, n_url = re.subn(r'(?m)^  url ".*"$', lambda _: f'  url "{url}"', head)
+          head, n_sha = re.subn(r'(?m)^  sha256 ".*"$', lambda _: f'  sha256 "{sha256}"', head)
+          if not sep or n_url != 1 or n_sha != 1:
               sys.exit(f"{path}: expected one url and one sha256 line before the first "
-                       f"resource; matched url={n_url} sha256={n_sha}")
+                       f"resource; matched url={n_url} sha256={n_sha} resource={bool(sep)}")
 
           open(path, "w").write(head + sep + rest)
           EOF
@@ -160,19 +173,21 @@ jobs:
           git config user.name "$BOT"
           git config user.email "${BOT_ID}+${BOT}@users.noreply.github.com"
           BRANCH="bump-hermia-${VERSION}"
+          # An open PR may carry hand edits (dependency pins are updated by hand): leave it.
+          OPEN="$(gh pr list -R scottblydotcom/homebrew-tap --head "$BRANCH" --state open \
+            --json number --jq length)"
+          if [[ "$OPEN" != 0 ]]; then
+            echo "A PR for ${BRANCH} is already open; leaving it as it is."
+            exit 0
+          fi
           git checkout -b "$BRANCH"
           git add Formula/hermia.rb
           git commit -m "hermia ${VERSION}"
-          # The branch is this workflow's own. A re-run after a failed PR step finds it
-          # already pushed; overwrite it rather than fail on a non-fast-forward.
+          # No open PR, so a branch already there is left over from a run whose PR step
+          # failed: overwrite it rather than fail on a non-fast-forward.
           git push --force origin "$BRANCH"
-          if gh pr view "$BRANCH" -R scottblydotcom/homebrew-tap --json state --jq .state \
-              | grep -qx OPEN; then
-            echo "PR for ${BRANCH} already open; branch updated."
-          else
-            gh pr create -R scottblydotcom/homebrew-tap \
-              --title "hermia ${VERSION}" \
-              --body "Automated bump to hermia ${VERSION}, triggered by scottblydotcom/hermia's release workflow." \
-              --base main \
-              --head "$BRANCH"
-          fi
+          gh pr create -R scottblydotcom/homebrew-tap \
+            --title "hermia ${VERSION}" \
+            --body "Automated bump to hermia ${VERSION}, triggered by scottblydotcom/hermia's release workflow." \
+            --base main \
+            --head "$BRANCH"
