@@ -16,7 +16,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           # 1.22 is end-of-life: govulncheck flagged 24 standard-library vulns in
           # go1.22.12, all fixed in later releases (hermia-4m7). 'stable' plus
@@ -44,7 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           # 1.22 is end-of-life: govulncheck flagged 24 standard-library vulns in
           # go1.22.12, all fixed in later releases (hermia-4m7). 'stable' plus
